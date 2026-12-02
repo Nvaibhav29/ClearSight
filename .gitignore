@@ -1,0 +1,37 @@
+# Byte-compiled / cache / OS files
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+~$*
+*.log
+*.zip
+
+# Large raw downloads, datasets & temporary scratch work
+/downloads/
+/scratch/
+/data/*
+!/data/demo_images/
+
+# External third-party per-weather models (157 MB; downloaded separately if running Build 2 switching)
+/models/
+
+# Old/intermediate training runs — keep only production ClearSight v2 + ConditionEstimator weights
+/runs/*
+!/runs/option_a/
+/runs/option_a/*
+!/runs/option_a/clearsight_bdd100k_v2/
+/runs/option_a/clearsight_bdd100k_v2/*
+!/runs/option_a/clearsight_bdd100k_v2/weights/
+!/runs/condition_estimator/
+
+# Large demo PNG outputs — keep summary comparison chart only
+/results/*
+!/results/switching_vs_clearsight/
+/results/switching_vs_clearsight/*
+!/results/switching_vs_clearsight/summary_comparison.png

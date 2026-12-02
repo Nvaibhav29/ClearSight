@@ -1,0 +1,7 @@
+# BDD100K 8K — ClearSight training config
+path: C:/build a thon/clearsight
+train: C:/build a thon/clearsight/data/bdd100k/images/train
+val:   C:/build a thon/clearsight/data/bdd100k/images/val
+
+nc: 13
+names: ['pedestrian', 'rider', 'car', 'truck', 'bus', 'train', 'motorcycle', 'bicycle', 'traffic light', 'traffic sign', 'other vehicle', 'trailer', 'other person']

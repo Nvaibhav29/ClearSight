@@ -1,0 +1,74 @@
+# ─────────────────────────────────────────────
+#  ClearSight Configuration
+#  All-Weather Object Detection (HackNova)
+# ─────────────────────────────────────────────
+
+# ── Model ──────────────────────────────────────
+model:
+  backbone: yolov8n.pt          # Pretrained YOLO backbone
+  condition_dim: 4              # z vector: [fog, rain, low_light, glare]
+  cafm_hidden_dim: 64           # Hidden dim inside CAFM MLP
+  backbone_stages: [2, 4, 6, 9] # Layer indices where CAFM is injected
+
+# ── Training ───────────────────────────────────
+training:
+  phase1_epochs: 20             # Train YOLO baseline on degraded data
+  phase2_epochs: 10             # Fine-tune CAFM layers
+  batch_size: 16
+  img_size: 640
+  workers: 4
+
+  # Phase 1 (Ultralytics Trainer)
+  phase1_lr: 0.01
+  phase1_momentum: 0.937
+  phase1_weight_decay: 0.0005
+  phase1_warmup_epochs: 3
+
+  # Phase 2 (CAFM fine-tuning)
+  cafm_lr: 0.001
+  cafm_weight_decay: 0.0001
+  freeze_backbone: true          # Only train CAFM + ConditionEstimator
+
+# ── Degradation Augmentation ───────────────────
+degradation:
+  prob: 0.80                    # Probability any image is degraded per batch
+  conditions:
+    - fog
+    - rain
+    - low_light
+    - glare
+    - mixed
+  min_severity: 0.20
+  max_severity: 0.90
+  clean_ratio: 0.20             # Keep 20% clean to prevent forgetting
+
+# ── Test-Time Adaptation (TTA) ─────────────────
+tta:
+  enabled: true
+  method: entropy_norm          # Update BN stats via entropy minimization
+  adapt_steps: 1                # Steps per frame at inference
+
+# ── Datasets ───────────────────────────────────
+data:
+  train: data/train             # Path to training images
+  val: data/val                 # Path to validation images
+  nc: 80                        # Number of classes (COCO default)
+
+  # Public adverseweather benchmarks for validation
+  acdc: data/acdc               # ACDC: real fog/rain/night/snow (labeled)
+  rtts: data/rtts               # RTTS: real haze (unlabeled, TTA only)
+  exdark: data/exdark           # ExDark: real low-light (labeled)
+
+# ── Demo ───────────────────────────────────────
+demo:
+  output_dir: results/demo
+  font_scale: 0.6
+  box_thickness: 2
+  conf_threshold: 0.25
+  iou_threshold: 0.45
+  conditions_to_demo:
+    - fog
+    - rain
+    - low_light
+    - glare
+    - mixed

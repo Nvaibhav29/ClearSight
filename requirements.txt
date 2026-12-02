@@ -1,0 +1,35 @@
+# ClearSight - All-Weather Object Detection
+# Install: pip install -r requirements.txt
+
+# Core deep learning
+torch>=2.0.0
+torchvision>=0.15.0
+
+# YOLO backbone
+ultralytics>=8.2.0
+
+# Image processing
+opencv-python>=4.8.0
+Pillow>=10.0.0
+albumentations>=1.3.0
+
+# Numerical / Scientific
+numpy>=1.24.0
+scipy>=1.11.0
+
+# Visualization & Logging
+matplotlib>=3.7.0
+rich>=13.0.0
+tqdm>=4.65.0
+
+# Config
+pyyaml>=6.0
+
+# Web UI Server
+fastapi>=0.110.0
+uvicorn>=0.27.0
+python-multipart>=0.0.9
+
+# Optional: edge deployment
+# onnx>=1.14.0
+# tensorrt  (install separately via NVIDIA)
