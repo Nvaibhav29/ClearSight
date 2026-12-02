@@ -30,8 +30,31 @@ import torch.nn.functional as F
 from ultralytics import YOLO
 
 # ── GPU setup ─────────────────────────────────────────────────────────────────
+ROOT = Path(__file__).resolve().parent
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-USE_HALF = DEVICE == "cuda"   # fp16 for speed on GPU
+USE_HALF = False  # TF32 fused FP32 is faster at batch=1 on Ampere/Blackwell and avoids deprecation spam
+if DEVICE == "cuda":
+    torch.set_float32_matmul_precision("high")
+
+# Match COCO road classes to BDD100K road classes for a fair side-by-side comparison
+COCO_ROAD_MAP = {
+    0: "person",
+    1: "bike",          # COCO: bicycle
+    2: "car",
+    3: "motor",         # COCO: motorcycle
+    5: "bus",
+    6: "train",
+    7: "truck",
+    9: "traffic light",
+    11: "traffic sign", # COCO: stop sign
+}
+COCO_ROAD_IDS = list(COCO_ROAD_MAP.keys())
+
+# Symmetric confidence cutoffs for small noisy background classes
+CLASS_MIN_CONF = {
+    "traffic light": 0.45,
+    "traffic sign": 0.35,
+}
 
 print(f"Device : {DEVICE}")
 if DEVICE == "cuda":
@@ -144,14 +167,47 @@ def degrade_frame(frame_bgr: np.ndarray, condition: str, severity: float) -> np.
 
 # ── Inference ─────────────────────────────────────────────────────────────────
 
-def run_inference(model, frame_bgr: np.ndarray, conf: float = 0.25):
-    """Run model on BGR frame. Returns annotated BGR frame + detection count."""
-    results = model.predict(frame_bgr, conf=conf, device=DEVICE,
-                             verbose=False, half=USE_HALF)
+def run_inference(
+    model,
+    frame_bgr: np.ndarray,
+    conf: float = 0.25,
+    is_baseline: bool = False,
+    box_color=(60, 200, 60),
+):
+    """Run model on BGR frame with fair road-class filtering. Returns annotated BGR + count."""
+    cls_filter = COCO_ROAD_IDS if is_baseline else None
+    results = model.predict(
+        frame_bgr,
+        conf=conf,
+        classes=cls_filter,
+        device=DEVICE,
+        verbose=False,
+    )
     r = results[0]
-    n = len(r.boxes) if r.boxes else 0
-    annotated = r.plot()   # BGR
-    return annotated, n
+    annotated = frame_bgr.copy()
+    kept = 0
+    if r.boxes is not None and len(r.boxes) > 0:
+        xyxy = r.boxes.xyxy.cpu().numpy()
+        confs = r.boxes.conf.cpu().numpy()
+        clss = r.boxes.cls.cpu().numpy()
+        names = r.names
+        for (x1, y1, x2, y2), sc, cid in zip(xyxy, confs, clss):
+            cls_id = int(cid)
+            if is_baseline:
+                if cls_id not in COCO_ROAD_MAP:
+                    continue
+                label = COCO_ROAD_MAP[cls_id]
+            else:
+                label = str(names.get(cls_id, cls_id))
+            if float(sc) < CLASS_MIN_CONF.get(label, 0.0):
+                continue
+            kept += 1
+            p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
+            cv2.rectangle(annotated, p1, p2, box_color, 2)
+            txt = f"{label} {float(sc):.2f}"
+            cv2.putText(annotated, txt, (p1[0], max(14, p1[1] - 5)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, box_color, 1, cv2.LINE_AA)
+    return annotated, kept
 
 
 # ── UI helpers ────────────────────────────────────────────────────────────────
@@ -226,7 +282,7 @@ def build_display(clean_frame, deg_frame, base_ann, cs_ann,
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--clearsight", type=str,
-                    default=r"C:\build a thon\clearsight\runs\option_a\clearsight_bdd100k\weights\best.pt",
+                    default=str(ROOT / "runs" / "option_a" / "clearsight_bdd100k_v2" / "weights" / "best.pt"),
                     help="Path to ClearSight best.pt")
     ap.add_argument("--baseline",   type=str, default="yolov8n.pt")
     ap.add_argument("--cam",        type=int, default=0, help="Camera index")
@@ -242,8 +298,8 @@ def main():
         sys.exit(1)
 
     print("\n" + "=" * 60)
-    print("  ClearSight Live Demo")
-    print(f"  Baseline  : {args.baseline}")
+    print("  ClearSight Live Demo (Road-Class Matched Baseline vs ClearSight v2)")
+    print(f"  Baseline  : {args.baseline} (COCO -> 9 BDD100K road classes)")
     print(f"  ClearSight: {cs_path}")
     print("=" * 60)
 
@@ -251,10 +307,11 @@ def main():
     print("Loading models...")
     baseline   = YOLO(args.baseline)
     clearsight = YOLO(str(cs_path))
-    # Warm up
-    dummy = np.zeros((args.height, args.width, 3), dtype=np.uint8)
-    baseline.predict(dummy,   verbose=False, device=DEVICE, half=USE_HALF)
-    clearsight.predict(dummy, verbose=False, device=DEVICE, half=USE_HALF)
+    # Active warmup across target frame dimensions (triggers NMS + CUDA buffers)
+    dummy = np.random.default_rng(42).integers(0, 256, (args.height, args.width, 3), dtype=np.uint8)
+    for _ in range(3):
+        baseline.predict(dummy,   conf=0.001, classes=COCO_ROAD_IDS, verbose=False, device=DEVICE)
+        clearsight.predict(dummy, conf=0.001, verbose=False, device=DEVICE)
     print("Models loaded and warmed up ✅\n")
 
     # Open webcam
@@ -293,9 +350,9 @@ def main():
         # Degrade
         deg_frame = degrade_frame(frame, condition, severity)
 
-        # Inference on DEGRADED frame
-        base_ann, base_n = run_inference(baseline,   deg_frame, args.conf)
-        cs_ann,   cs_n   = run_inference(clearsight, deg_frame, args.conf)
+        # Inference on DEGRADED frame (fair road-class matched baseline vs ClearSight)
+        base_ann, base_n = run_inference(baseline,   deg_frame, args.conf, is_baseline=True,  box_color=COLORS["baseline"])
+        cs_ann,   cs_n   = run_inference(clearsight, deg_frame, args.conf, is_baseline=False, box_color=COLORS["clearsight"])
 
         # FPS
         elapsed = time.perf_counter() - t0
